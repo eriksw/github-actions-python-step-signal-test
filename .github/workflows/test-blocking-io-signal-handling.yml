@@ -1,0 +1,61 @@
+name: Test Blocking IO Signal Handling
+
+on:
+  workflow_dispatch:
+
+jobs:
+  signal-test-blocking-io:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test signal handling with blocking IO in main thread
+        timeout-minutes: 1
+        shell: python
+        run: |
+          import os
+          import signal
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+
+          def ts():
+              return datetime.now(timezone.utc).isoformat()
+
+          # Merge stderr into stdout so one pipe covers all output — no threads needed
+          child = subprocess.Popen(
+              [sys.executable, "scripts/child.py"],
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              text=True,
+              bufsize=1,
+          )
+          print(f"[{ts()}] main PID={os.getpid()} started child PID={child.pid}", flush=True)
+
+          stop = False
+
+          def handler(signum, frame):
+              global stop
+              sig_name = signal.Signals(signum).name
+              print(f"[{ts()}] main PID={os.getpid()} received {sig_name}", flush=True)
+              try:
+                  os.kill(child.pid, signum)
+              except ProcessLookupError:
+                  pass
+              stop = True
+
+          signal.signal(signal.SIGINT, handler)
+          signal.signal(signal.SIGTERM, handler)
+
+          print(f"[{ts()}] main PID={os.getpid()} reading child output in main thread (blocking)", flush=True)
+
+          # Main thread blocks here on pipe reads — no background threads
+          for line in child.stdout:
+              print(f"[child] {line}", end="", flush=True)
+              if stop:
+                  break
+
+          print(f"[{ts()}] main PID={os.getpid()} waiting for child to exit", flush=True)
+          child.wait()
+          print(f"[{ts()}] main PID={os.getpid()} exiting with code {child.returncode}", flush=True)
+          sys.exit(child.returncode)
