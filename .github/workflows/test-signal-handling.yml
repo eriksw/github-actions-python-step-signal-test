@@ -1,0 +1,74 @@
+name: Test Python Step Signal Handling
+
+on:
+  workflow_dispatch:
+
+jobs:
+  signal-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test signal handling
+        timeout-minutes: 1
+        shell: python
+        run: |
+          import os
+          import signal
+          import subprocess
+          import sys
+          import threading
+          import time
+          from datetime import datetime, timezone
+
+          def ts():
+              return datetime.now(timezone.utc).isoformat()
+
+          # Spawn child process with piped stdout/stderr for prefixed passthrough
+          child = subprocess.Popen(
+              [sys.executable, "scripts/child.py"],
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              text=True,
+              bufsize=1,
+          )
+          print(f"[{ts()}] main PID={os.getpid()} started child PID={child.pid}", flush=True)
+
+          # Daemon threads read child output and prefix each line
+          def forward_stream(stream, label):
+              for line in stream:
+                  print(f"[{label}] {line}", end="", flush=True)
+
+          t_out = threading.Thread(target=forward_stream, args=(child.stdout, "child stdout"), daemon=True)
+          t_err = threading.Thread(target=forward_stream, args=(child.stderr, "child stderr"), daemon=True)
+          t_out.start()
+          t_err.start()
+
+          # shutdown_event is set by the signal handler so the main thread unblocks immediately
+          shutdown_event = threading.Event()
+
+          def handler(signum, frame):
+              sig_name = signal.Signals(signum).name
+              print(f"[{ts()}] main PID={os.getpid()} received {sig_name}", flush=True)
+              try:
+                  os.kill(child.pid, signum)
+              except ProcessLookupError:
+                  pass
+              shutdown_event.set()
+
+          signal.signal(signal.SIGINT, handler)
+          signal.signal(signal.SIGTERM, handler)
+
+          print(f"[{ts()}] main PID={os.getpid()} sleeping (timeout will cancel this step)", flush=True)
+          # Sleep well beyond the 1-minute timeout so cancellation is always triggered
+          shutdown_event.wait(timeout=300)
+
+          print(f"[{ts()}] main PID={os.getpid()} waiting for child to exit", flush=True)
+          child.wait()
+
+          # Drain all remaining child output before exiting
+          t_out.join()
+          t_err.join()
+
+          print(f"[{ts()}] main PID={os.getpid()} exiting with code {child.returncode}", flush=True)
+          sys.exit(child.returncode)
