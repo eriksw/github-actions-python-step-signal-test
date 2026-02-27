@@ -1,0 +1,39 @@
+name: Test Minimal Signal Handling
+
+on:
+  workflow_dispatch:
+
+jobs:
+  signal-test-minimal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test minimal signal handling
+        timeout-minutes: 1
+        shell: python
+        run: |
+          import os
+          import signal
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+
+          def ts():
+              return datetime.now(timezone.utc).isoformat()
+
+          # No stdout/stderr args: child inherits parent's fds, output passes through directly
+          child = subprocess.Popen([sys.executable, "scripts/child.py"])
+          print(f"[{ts()}] main PID={os.getpid()} started child PID={child.pid}", flush=True)
+
+          def handler(signum, frame):
+              print(f"[{ts()}] main PID={os.getpid()} received {signal.Signals(signum).name}", flush=True)
+              try:
+                  os.kill(child.pid, signum)
+              except ProcessLookupError:
+                  pass
+
+          signal.signal(signal.SIGINT, handler)
+          signal.signal(signal.SIGTERM, handler)
+
+          sys.exit(child.wait())
