@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Child process: logs signals with timestamps and exits 0 on SIGTERM."""
+"""Child process: logs signals with timestamps.
+
+Exits on SIGTERM by default. Pass signal names as positional args to override,
+e.g. `child.py SIGINT` to exit on SIGINT instead.
+"""
 
 import os
 import signal
@@ -12,16 +16,19 @@ def ts() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def make_handler(sig_name: str, should_exit: bool):
+exit_on = set(sys.argv[1:]) if len(sys.argv) > 1 else {"SIGTERM"}
+
+
+def make_handler(sig_name: str):
     def handler(signum, frame):
         print(f"[{ts()}] child PID={os.getpid()} received {sig_name}", flush=True)
-        if should_exit:
+        if sig_name in exit_on:
             sys.exit(0)
     return handler
 
 
-signal.signal(signal.SIGINT, make_handler("SIGINT", should_exit=False))
-signal.signal(signal.SIGTERM, make_handler("SIGTERM", should_exit=True))
+signal.signal(signal.SIGINT, make_handler("SIGINT"))
+signal.signal(signal.SIGTERM, make_handler("SIGTERM"))
 
 print(f"[{ts()}] child PID={os.getpid()} started", flush=True)
 

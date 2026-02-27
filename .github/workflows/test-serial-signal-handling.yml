@@ -1,0 +1,49 @@
+name: Test Serial Signal Handling
+
+on:
+  workflow_dispatch:
+
+jobs:
+  signal-test-serial:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test serial signal handling
+        timeout-minutes: 1
+        shell: python
+        run: |
+          import os
+          import signal
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+
+          def ts():
+              return datetime.now(timezone.utc).isoformat()
+
+          child = None
+
+          def _forward(signum, frame):
+              if child is not None:
+                  try:
+                      os.kill(child.pid, signum)
+                  except ProcessLookupError:
+                      pass
+
+          signal.signal(signal.SIGINT, _forward)
+          signal.signal(signal.SIGTERM, _forward)
+
+          # First child: exits on SIGINT
+          print(f"[{ts()}] starting first child (exits on SIGINT)", flush=True)
+          child = subprocess.Popen([sys.executable, "scripts/child.py", "SIGINT"])
+          child.wait()
+          print(f"[{ts()}] first child exited with code {child.returncode}", flush=True)
+
+          # Second child: exits on SIGTERM (default)
+          print(f"[{ts()}] starting second child (exits on SIGTERM)", flush=True)
+          child = subprocess.Popen([sys.executable, "scripts/child.py"])
+          child.wait()
+          print(f"[{ts()}] second child exited with code {child.returncode}", flush=True)
+
+          sys.exit(child.returncode)
